@@ -1,0 +1,80 @@
+
+name: KCS - GitHub Issues to BookStack
+
+on:
+  issues:
+    types: [opened]
+
+jobs:
+  create-kcs-article:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install marked
+        run: npm install --no-save marked@15.0.12
+
+      - name: Create BookStack article
+        env:
+          BOOKSTACK_URL: ${{ secrets.BOOKSTACK_URL }}
+          BOOKSTACK_API_ID: ${{ secrets.BOOKSTACK_API_ID }}
+          BOOKSTACK_API_SECRET: ${{ secrets.BOOKSTACK_API_SECRET }}
+          BOOKSTACK_BOOK_ID: ${{ secrets.BOOKSTACK_BOOK_ID }}
+          BOOKSTACK_CHAPTER_ID: ${{ secrets.BOOKSTACK_CHAPTER_ID }}
+          GITHUB_EVENT_PATH: ${{ github.event_path }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { marked } from 'marked';
+          import fs from 'node:fs';
+
+          const event = JSON.parse(
+            fs.readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8')
+          );
+
+          const issue = event.issue;
+          const baseUrl = process.env.BOOKSTACK_URL.replace(/\/+$/, '');
+
+          const issueHtml = await marked.parse(
+            issue.body || 'Описание отсутствует.'
+          );
+
+          const html = `
+            <p><strong>Связанная задача:</strong>
+            <a href="${issue.html_url}">${issue.html_url}</a></p>
+            ${issueHtml}
+          `;
+
+          const response = await fetch(`${baseUrl}/api/pages`, {
+            method: 'POST',
+            headers: {
+              'Authorization': `Token ${process.env.BOOKSTACK_API_ID}:${process.env.BOOKSTACK_API_SECRET}`,
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+              'bypass-tunnel-reminder': 'true'
+            },
+            body: JSON.stringify({
+              book_id: Number(process.env.BOOKSTACK_BOOK_ID),
+              chapter_id: Number(process.env.BOOKSTACK_CHAPTER_ID),
+              name: issue.title,
+              html: html
+            })
+          });
+
+          const result = await response.text();
+
+          if (!response.ok) {
+            throw new Error(
+              `BookStack API error ${response.status}: ${result}`
+            );
+          }
+
+          console.log('Статья успешно создана в BookStack.');
+          console.log(result);
+          NODE
