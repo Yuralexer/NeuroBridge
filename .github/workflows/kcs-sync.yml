@@ -130,6 +130,9 @@ jobs:
             html
           };
 
+          console.log('Page data:', JSON.stringify(pageData, null, 2));
+          console.log('BookStack URL:', `${baseUrl}/api/pages`);
+
           if (event.action === 'opened') {
             if (marker) {
               console.log('Связанная статья уже существует.');
