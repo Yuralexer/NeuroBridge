@@ -79,23 +79,32 @@ jobs:
             return response.status === 204 ? null : response.json();
           }
 
+          
           async function bookstackRequest(url, options = {}) {
             const response = await fetch(url, {
               ...options,
+              redirect: 'manual',
               headers: {
                 ...bookstackHeaders,
                 ...options.headers
               }
             });
-
+          
+            console.log('BookStack response status:', response.status);
+            console.log('BookStack response URL:', response.url);
+            console.log(
+              'BookStack redirect location:',
+              response.headers.get('location') || 'none'
+            );
+          
             const body = await response.text();
-
+          
             if (!response.ok) {
               throw new Error(
                 `BookStack API error ${response.status}: ${body}`
               );
             }
-
+          
             return body ? JSON.parse(body) : null;
           }
 
