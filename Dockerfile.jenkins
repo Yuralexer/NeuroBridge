@@ -1,20 +1,18 @@
+
 FROM jenkins/jenkins:lts-jdk21
 
 USER root
 
-# Установка Python, Git и необходимых утилит
 RUN apt-get update && apt-get install -y \
     python3 \
     python3-venv \
-    curl \
-    ca-certificates \
     git \
+    ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-# Установка uv
-RUN curl -LsSf https://astral.sh/uv/install.sh | sh
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:latest /uvx /usr/local/bin/uvx
 
-# Добавление uv в PATH
-ENV PATH="/root/.local/bin:${PATH}"
+ENV PATH="/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/java/openjdk/bin"
 
 USER jenkins
