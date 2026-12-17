@@ -114,7 +114,7 @@ jobs:
           const comments = await githubRequest(commentsUrl);
 
           const marker = comments
-            .map(comment => comment.body.match(/<!-- bookstack-page-id:(\d+) -->/))
+            .map(comment => comment.body.match(/BookStack page ID:\s*(\d+)/))
             .find(match => match !== null);
 
           const issueHtml = await marked.parse(
@@ -163,7 +163,7 @@ jobs:
             await githubRequest(commentsUrl, {
               method: 'POST',
               body: JSON.stringify({
-                body: `<!-- bookstack-page-id:${page.id} -->`
+                body: `BookStack page ID: ${page.id}`
               })
             });
 
