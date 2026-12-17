@@ -1,12 +1,15 @@
-
 name: KCS - GitHub Issues to BookStack
 
 on:
   issues:
-    types: [opened]
+    types: [opened, edited, closed]
+
+permissions:
+  issues: write
+  contents: read
 
 jobs:
-  create-kcs-article:
+  sync-kcs-article:
     runs-on: ubuntu-latest
 
     steps:
@@ -21,13 +24,15 @@ jobs:
       - name: Install marked
         run: npm install --no-save marked@15.0.12
 
-      - name: Create BookStack article
+      - name: Synchronize BookStack article
         env:
           BOOKSTACK_URL: ${{ secrets.BOOKSTACK_URL }}
           BOOKSTACK_API_ID: ${{ secrets.BOOKSTACK_API_ID }}
           BOOKSTACK_API_SECRET: ${{ secrets.BOOKSTACK_API_SECRET }}
           BOOKSTACK_BOOK_ID: ${{ secrets.BOOKSTACK_BOOK_ID }}
           BOOKSTACK_CHAPTER_ID: ${{ secrets.BOOKSTACK_CHAPTER_ID }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_EVENT_PATH: ${{ github.event_path }}
         run: |
           node --input-type=module <<'NODE'
@@ -40,41 +45,135 @@ jobs:
 
           const issue = event.issue;
           const baseUrl = process.env.BOOKSTACK_URL.replace(/\/+$/, '');
+          const repository = process.env.GITHUB_REPOSITORY;
+          const token = process.env.GITHUB_TOKEN;
+
+          const githubHeaders = {
+            Authorization: `Bearer ${token}`,
+            Accept: 'application/vnd.github+json',
+            'X-GitHub-Api-Version': '2022-11-28'
+          };
+
+          const bookstackHeaders = {
+            Authorization: `Token ${process.env.BOOKSTACK_API_ID}:${process.env.BOOKSTACK_API_SECRET}`,
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            'bypass-tunnel-reminder': 'true'
+          };
+
+          async function githubRequest(url, options = {}) {
+            const response = await fetch(url, {
+              ...options,
+              headers: {
+                ...githubHeaders,
+                ...options.headers
+              }
+            });
+
+            if (!response.ok) {
+              throw new Error(
+                `GitHub API error ${response.status}: ${await response.text()}`
+              );
+            }
+
+            return response.status === 204 ? null : response.json();
+          }
+
+          async function bookstackRequest(url, options = {}) {
+            const response = await fetch(url, {
+              ...options,
+              headers: {
+                ...bookstackHeaders,
+                ...options.headers
+              }
+            });
+
+            const body = await response.text();
+
+            if (!response.ok) {
+              throw new Error(
+                `BookStack API error ${response.status}: ${body}`
+              );
+            }
+
+            return body ? JSON.parse(body) : null;
+          }
+
+          const commentsUrl =
+            `https://api.github.com/repos/${repository}/issues/${issue.number}/comments?per_page=100`;
+
+          const comments = await githubRequest(commentsUrl);
+
+          const marker = comments
+            .map(comment => comment.body.match(/<!-- bookstack-page-id:(\d+) -->/))
+            .find(match => match !== null);
 
           const issueHtml = await marked.parse(
             issue.body || 'Описание отсутствует.'
           );
 
+          const statusHtml = issue.state === 'closed'
+            ? '<p><strong>Статус задачи:</strong> Закрыта.</p>'
+            : '<p><strong>Статус задачи:</strong> Открыта.</p>';
+
           const html = `
             <p><strong>Связанная задача:</strong>
             <a href="${issue.html_url}">${issue.html_url}</a></p>
+            ${statusHtml}
             ${issueHtml}
           `;
 
-          const response = await fetch(`${baseUrl}/api/pages`, {
-            method: 'POST',
-            headers: {
-              'Authorization': `Token ${process.env.BOOKSTACK_API_ID}:${process.env.BOOKSTACK_API_SECRET}`,
-              'Content-Type': 'application/json',
-              'Accept': 'application/json',
-              'bypass-tunnel-reminder': 'true'
-            },
-            body: JSON.stringify({
-              book_id: Number(process.env.BOOKSTACK_BOOK_ID),
-              chapter_id: Number(process.env.BOOKSTACK_CHAPTER_ID),
-              name: issue.title,
-              html: html
-            })
-          });
+          const pageData = {
+            name: issue.title,
+            book_id: Number(process.env.BOOKSTACK_BOOK_ID),
+            chapter_id: Number(process.env.BOOKSTACK_CHAPTER_ID),
+            html
+          };
 
-          const result = await response.text();
+          if (event.action === 'opened') {
+            if (marker) {
+              console.log('Связанная статья уже существует.');
+              process.exit(0);
+            }
 
-          if (!response.ok) {
-            throw new Error(
-              `BookStack API error ${response.status}: ${result}`
+            const page = await bookstackRequest(
+              `${baseUrl}/api/pages`,
+              {
+                method: 'POST',
+                body: JSON.stringify(pageData)
+              }
             );
-          }
 
-          console.log('Статья успешно создана в BookStack.');
-          console.log(result);
+            if (!page?.id) {
+              throw new Error('BookStack не вернул ID созданной страницы.');
+            }
+
+            await githubRequest(commentsUrl, {
+              method: 'POST',
+              body: JSON.stringify({
+                body: `<!-- bookstack-page-id:${page.id} -->`
+              })
+            });
+
+            console.log(`Создана статья BookStack с ID ${page.id}.`);
+
+          } else {
+            if (!marker) {
+              throw new Error(
+                'Не найден ID страницы BookStack в комментариях Issue.'
+              );
+            }
+
+            const pageId = marker[1];
+
+            await bookstackRequest(
+              `${baseUrl}/api/pages/${pageId}`,
+              {
+                method: 'PUT',
+                body: JSON.stringify(pageData)
+              }
+            );
+
+            console.log(`Обновлена статья BookStack с ID ${pageId}.`);
+          }
           NODE
